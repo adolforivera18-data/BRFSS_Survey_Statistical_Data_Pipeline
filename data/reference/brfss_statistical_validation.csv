@@ -1,0 +1,11 @@
+rule_id,rule_group,metric,operator,threshold,unit,action,priority,source,message
+VAL001,reporting,unweighted_numerator,lt,6.0,count,suppress,1,supplied_reporting_guidance,Numerator has fewer than 6 observations
+VAL002,reporting,unweighted_denominator,lt,50.0,count,suppress,1,supplied_reporting_guidance,Denominator has fewer than 50 observations
+VAL003,reporting,ci_half_width,gt,10.0,percentage_points,caution,2,supplied_reporting_guidance,Estimate is unstable and should be interpreted with caution
+VAL004,reporting,relative_standard_error,gt,30.0,percent,caution,2,supplied_reporting_guidance,Estimate is unstable and should be interpreted with caution
+VAL005,integrity,confidence_level,ne,0.95,proportion,withhold,0,proposed_pipeline_check,Require 95% confidence interval
+VAL006,integrity,survey_design_approved,eq,0.0,boolean,withhold,0,proposed_pipeline_check,Survey design not approved
+VAL007,integrity,estimate_valid,eq,0.0,boolean,withhold,0,proposed_pipeline_check,Nonfinite or out-of-range prevalence or invalid confidence interval
+VAL008,integrity,survey_inputs_valid,eq,0.0,boolean,withhold,0,proposed_pipeline_check,Invalid applicable weights or missing PSU or strata; investigate before estimation
+VAL009,integrity,standard_population_valid,eq,0.0,boolean,withhold,0,proposed_pipeline_check,Applicable standard population configuration invalid
+VAL010,integrity,reliability_metrics_defined,eq,0.0,boolean,withhold,0,proposed_pipeline_check,Required reliability metric undefined; review unless suppression already applies

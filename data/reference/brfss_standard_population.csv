@@ -1,0 +1,4 @@
+standard_population_id,standard_population_year,age_group_order,age_group,age_min,age_max,standard_proportion,source
+us_2000_adult_age3,2000,1,18-44,18,44,0.530534557,"Analyzing BRFSS Using R, slide 30; NCHS Statistical Note 20"
+us_2000_adult_age3,2000,2,45-64,45,64,0.299194019,"Analyzing BRFSS Using R, slide 30; NCHS Statistical Note 20"
+us_2000_adult_age3,2000,3,65+,65,,0.170271424,"Analyzing BRFSS Using R, slide 30; NCHS Statistical Note 20"
