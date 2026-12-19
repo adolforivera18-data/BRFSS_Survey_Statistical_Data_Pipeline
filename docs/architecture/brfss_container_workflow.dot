@@ -1,0 +1,19 @@
+digraph G {
+ graph [bgcolor="white", rankdir=TB, pad=0.35, nodesep=0.85, ranksep=0.65, fontname="Arial", labelloc=t, label="BRFSS | Container build and execution architecture", fontsize=23];
+ node [shape=box, style="rounded,filled", fontname="Arial", fontsize=13, margin="0.22,0.15", width=3.5, color="#64748b", fillcolor="#f8fafc"];
+ edge [fontname="Arial", fontsize=11, color="#475569", arrowsize=0.8];
+ subgraph cluster_build { label="BUILD WORKFLOW — when code changes"; fontname="Arial"; fontsize=15; color="#94a3b8"; style=rounded; margin=24;
+ source [label="Amazon S3\nSource ZIP: R scripts, Dockerfile, buildspec", fillcolor="#e8f3df", color="#579b45"];
+ build [label="AWS CodeBuild\nBuild Docker image and push to registry", fillcolor="#fff0df", color="#d97706"];
+ ecr [label="Amazon ECR\nPrivate container image registry", fillcolor="#fff0df", color="#d97706"];
+ source -> build -> ecr;
+ }
+ subgraph cluster_run { label="EXECUTION WORKFLOW — when analysis is requested"; fontname="Arial"; fontsize=15; color="#94a3b8"; style=rounded; margin=24;
+ ecs [label="Amazon ECS\nTask launched by Step Functions", fillcolor="#fff0df", color="#d97706"];
+ fargate [label="AWS Fargate\nRun R ingestion and statistical engine\nSurvey year + geographic area", fillcolor="#fff0df", color="#d97706"];
+ output [label="Amazon S3\nCrude, age-adjusted and demographic\nParquet outputs partitioned by survey year", fillcolor="#e8f3df", color="#579b45"];
+ ecs -> fargate -> output;
+ }
+ {rank=same; source; ecs} {rank=same; build; fargate} {rank=same; ecr; output}
+ ecr -> fargate [style=dashed, color="#b45309", fontcolor="#92400e", label="Supplies image", constraint=false];
+}

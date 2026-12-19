@@ -1,0 +1,322 @@
+{
+  "Comment": "Automated BRFSS statistical processing by survey year and geographic area.",
+  "QueryLanguage": "JSONPath",
+  "TimeoutSeconds": 28800,
+  "StartAt": "ValidateExecutionInput",
+  "States": {
+    "ValidateExecutionInput": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.survey_year",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.survey_year",
+              "IsNumeric": true
+            },
+            {
+              "Variable": "$.survey_year",
+              "NumericGreaterThanEquals": 1900
+            },
+            {
+              "Variable": "$.geographic_area",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.geographic_area",
+              "IsString": true
+            },
+            {
+              "Not": {
+                "Variable": "$.geographic_area",
+                "StringEquals": ""
+              }
+            }
+          ],
+          "Next": "PrepareValidationQuery"
+        }
+      ],
+      "Default": "InvalidExecutionInput"
+    },
+    "InvalidExecutionInput": {
+      "Type": "Fail",
+      "Error": "InvalidExecutionInput",
+      "Cause": "A valid survey_year and geographic_area must be supplied."
+    },
+    "PrepareValidationQuery": {
+      "Type": "Pass",
+      "Parameters": {
+        "survey_year.$": "$.survey_year",
+        "geographic_area.$": "$.geographic_area",
+        "encoded_geography.$": "States.Base64Encode($.geographic_area)"
+      },
+      "Next": "ValidateProcessingRequest"
+    },
+    "ValidateProcessingRequest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString.$": "States.Format('WITH requested AS (SELECT {} AS survey_year, from_utf8(from_base64(\\'{}\\')) AS geographic_area), respondents AS (SELECT COUNT(*) AS n FROM brfss_db_curated.brfss_survey_recoded_{} r CROSS JOIN requested q WHERE r.survey_year = q.survey_year AND (q.geographic_area = \\'New York State\\' OR r.county_name = q.geographic_area)), existing AS (SELECT COUNT(*) AS n FROM brfss_db_curated.brfss_indicator_design t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area UNION ALL SELECT COUNT(*) FROM brfss_db_curated.brfss_crude_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area UNION ALL SELECT COUNT(*) FROM brfss_db_curated.brfss_age_adjusted_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area UNION ALL SELECT COUNT(*) FROM brfss_db_curated.brfss_demographic_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area UNION ALL SELECT COUNT(*) FROM brfss_db_curated.brfss_statistical_results t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area) SELECT CASE WHEN (SELECT n FROM respondents) = 0 THEN \\'INVALID_GEOGRAPHY\\' WHEN (SELECT SUM(n) FROM existing) > 0 THEN \\'EXISTING_RESULTS\\' ELSE \\'VALID\\' END AS validation_status', $.survey_year, $.encoded_geography, $.survey_year)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://<YOUR_DATA_LAKE_BUCKET>/athena-results/brfss/"
+        }
+      },
+      "ResultPath": "$.validation_query",
+      "Next": "RetrieveValidationResults"
+    },
+    "RetrieveValidationResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:getQueryResults",
+      "Parameters": {
+        "QueryExecutionId.$": "$.validation_query.QueryExecution.QueryExecutionId"
+      },
+      "ResultPath": "$.validation_results",
+      "Next": "EvaluateValidationResults"
+    },
+    "EvaluateValidationResults": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validation_results.ResultSet.Rows[1].Data[0].VarCharValue",
+          "StringEquals": "VALID",
+          "Next": "InputValidated"
+        },
+        {
+          "Variable": "$.validation_results.ResultSet.Rows[1].Data[0].VarCharValue",
+          "StringEquals": "EXISTING_RESULTS",
+          "Next": "ExistingResultsFound"
+        }
+      ],
+      "Default": "InvalidGeographicArea"
+    },
+    "ExistingResultsFound": {
+      "Type": "Fail",
+      "Error": "ExistingResultsFound",
+      "Cause": "Existing or partially processed statistical results were found for the requested survey year and geographic area."
+    },
+    "InvalidGeographicArea": {
+      "Type": "Fail",
+      "Error": "InvalidGeographicArea",
+      "Cause": "No respondent records were found for the requested survey year and geographic area."
+    },
+    "InputValidated": {
+      "Type": "Pass",
+      "Next": "GenerateIndicatorDesign"
+    },
+    "GenerateIndicatorDesign": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString.$": "States.Format('INSERT INTO brfss_db_curated.brfss_indicator_design WITH indicators AS (SELECT TRY_CAST(survey_year AS INTEGER) AS survey_year, indicator_id, indicator_group, indicator_title, LOWER(TRIM(source_variable)) AS source_variable, CONCAT(LOWER(TRIM(source_variable)), \\'_label\\') AS response_column, calculation_type, category_rule, numerator_definition, denominator_definition, included_response_classifications, eligibility_definition, age_adjustment, unit, state_survey_design_id, county_survey_design_id, state_assignment_status, county_assignment_status FROM brfss_db_reference.ref_indicator_definition WHERE enabled = \\'1\\' AND reference_year = \\'{}\\' AND survey_year = \\'{}\\'), indicator_geography AS (SELECT i.*, \\'State\\' AS geographic_level, from_utf8(from_base64(\\'{}\\')) AS geographic_area, state_survey_design_id AS survey_design_id, state_assignment_status AS assignment_status FROM indicators i WHERE from_utf8(from_base64(\\'{}\\')) = \\'New York State\\' UNION ALL SELECT i.*, \\'County\\' AS geographic_level, from_utf8(from_base64(\\'{}\\')) AS geographic_area, county_survey_design_id AS survey_design_id, county_assignment_status AS assignment_status FROM indicators i WHERE from_utf8(from_base64(\\'{}\\')) <> \\'New York State\\') SELECT i.indicator_id, i.indicator_group, i.indicator_title, i.source_variable, i.response_column, i.calculation_type, i.category_rule, i.numerator_definition, i.denominator_definition, i.included_response_classifications, i.eligibility_definition, i.age_adjustment, i.unit, i.geographic_level, i.survey_design_id, i.assignment_status, d.population_type, d.weight_variable AS original_weight_variable, CASE UPPER(TRIM(d.weight_variable)) WHEN \\'_LLCPWT\\' THEN \\'state_weight\\' WHEN \\'_LLCPWT_COUNTY\\' THEN \\'county_weight\\' WHEN \\'_LCPWTV1\\' THEN \\'split1_weight\\' WHEN \\'_LCPWTV2\\' THEN \\'split2_weight\\' WHEN \\'_LCPWTV3\\' THEN \\'split3_weight\\' WHEN \\'_WT2SPLITS\\' THEN \\'two_split_weight\\' ELSE NULL END AS weight_column, CASE WHEN UPPER(TRIM(d.psu_variable)) = \\'_PSU\\' THEN \\'survey_psu\\' END AS psu_column, CASE WHEN UPPER(TRIM(d.strata_variable)) = \\'_STSTR\\' THEN \\'survey_strata\\' END AS strata_column, CASE WHEN UPPER(TRIM(d.version_variable)) = \\'QSTVER\\' THEN \\'questionnaire_version\\' END AS version_column, d.eligible_versions, TRY_CAST(d.nest AS BOOLEAN) AS nest, d.lonely_psu, TRY_CAST(d.confidence_level AS DOUBLE) AS confidence_level, d.variance_method, d.validation_status AS design_validation_status, TRY_CAST(d.positive_eligible_records AS INTEGER) AS positive_eligible_records, TRY_CAST(d.orange_positive_eligible_records AS INTEGER) AS orange_positive_eligible_records, i.geographic_area, i.survey_year FROM indicator_geography i LEFT JOIN brfss_db_reference.ref_survey_design d ON i.survey_year = TRY_CAST(d.survey_year AS INTEGER) AND i.survey_design_id = d.survey_design_id AND LOWER(i.geographic_level) = LOWER(d.geographic_level) AND d.reference_year = \\'{}\\' AND d.survey_year = \\'{}\\'', $.survey_year, $.survey_year, $.encoded_geography, $.encoded_geography, $.encoded_geography, $.encoded_geography, $.survey_year, $.survey_year)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://<YOUR_DATA_LAKE_BUCKET>/athena-results/brfss/"
+        }
+      },
+      "ResultPath": "$.indicator_design_query",
+      "Next": "IndicatorDesignGenerated"
+    },
+    "IndicatorDesignGenerated": {
+      "Type": "Pass",
+      "Next": "RunStatisticalPipeline"
+    },
+    "RunStatisticalPipeline": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "LATEST",
+        "Cluster": "arn:aws:ecs:us-east-2:<AWS_ACCOUNT_ID>:cluster/BRFSS-Statistical-Pipeline-Cluster",
+        "TaskDefinition": "arn:aws:ecs:us-east-2:<AWS_ACCOUNT_ID>:task-definition/BRFSS-Statistical-Pipeline-Task:1",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": [
+              "<SUBNET_ID_1>",
+              "<SUBNET_ID_2>",
+              "<SUBNET_ID_3>"
+            ],
+            "SecurityGroups": [
+              "<SECURITY_GROUP_ID>"
+            ],
+            "AssignPublicIp": "ENABLED"
+          }
+        },
+        "Overrides": {
+          "ContainerOverrides": [
+            {
+              "Name": "brfss-statistical-engine",
+              "Environment": [
+                {
+                  "Name": "SURVEY_YEAR",
+                  "Value.$": "States.Format('{}', $.survey_year)"
+                },
+                {
+                  "Name": "GEOGRAPHIC_AREA",
+                  "Value.$": "$.geographic_area"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "ResultPath": "$.statistical_execution",
+      "Next": "ValidateContainerExitCode"
+    },
+    "ValidateContainerExitCode": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.statistical_execution.Containers[0].ExitCode",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.statistical_execution.Containers[0].ExitCode",
+              "NumericEquals": 0
+            }
+          ],
+          "Next": "StatisticalProcessingComplete"
+        }
+      ],
+      "Default": "StatisticalProcessingFailed"
+    },
+    "StatisticalProcessingFailed": {
+      "Type": "Fail",
+      "Error": "StatisticalProcessingFailed",
+      "Cause": "The BRFSS statistical container did not return a successful exit code."
+    },
+    "StatisticalProcessingComplete": {
+      "Type": "Pass",
+      "Next": "ValidateStatisticalOutputs"
+    },
+    "ValidateStatisticalOutputs": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString.$": "States.Format('WITH requested AS (SELECT {} AS survey_year, from_utf8(from_base64(\\'{}\\')) AS geographic_area), crude AS (SELECT COUNT(*) AS n FROM brfss_db_curated.brfss_crude_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area), adjusted AS (SELECT COUNT(*) AS n FROM brfss_db_curated.brfss_age_adjusted_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area), demographic AS (SELECT COUNT(*) AS n FROM brfss_db_curated.brfss_demographic_prevalence t CROSS JOIN requested q WHERE t.survey_year = q.survey_year AND t.geographic_area = q.geographic_area) SELECT CASE WHEN crude.n > 0 AND adjusted.n > 0 AND demographic.n > 0 THEN \\'VALID\\' ELSE \\'INVALID\\' END AS validation_status, crude.n AS crude_records, adjusted.n AS age_adjusted_records, demographic.n AS demographic_records FROM crude CROSS JOIN adjusted CROSS JOIN demographic', $.survey_year, $.encoded_geography)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://<YOUR_DATA_LAKE_BUCKET>/athena-results/brfss/"
+        }
+      },
+      "ResultPath": "$.output_validation_query",
+      "Next": "RetrieveOutputValidationResults"
+    },
+    "RetrieveOutputValidationResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:getQueryResults",
+      "Parameters": {
+        "QueryExecutionId.$": "$.output_validation_query.QueryExecution.QueryExecutionId"
+      },
+      "ResultPath": "$.output_validation_results",
+      "Next": "EvaluateStatisticalOutputs"
+    },
+    "EvaluateStatisticalOutputs": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.output_validation_results.ResultSet.Rows[1].Data[0].VarCharValue",
+          "StringEquals": "VALID",
+          "Next": "StatisticalOutputsValidated"
+        }
+      ],
+      "Default": "StatisticalOutputValidationFailed"
+    },
+    "StatisticalOutputValidationFailed": {
+      "Type": "Fail",
+      "Error": "StatisticalOutputValidationFailed",
+      "Cause": "One or more required BRFSS statistical datasets contain no records for the requested survey year and geographic area."
+    },
+    "StatisticalOutputsValidated": {
+      "Type": "Pass",
+      "Next": "ConsolidateStatisticalResults"
+    },
+    "ConsolidateStatisticalResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString.$": "States.Format('INSERT INTO brfss_db_curated.brfss_statistical_results WITH consolidated_results AS (SELECT survey_year, geographic_level, geographic_area, indicator_id, indicator_group, indicator_title, source_variable, response_category, estimate_type, \\'Total\\' AS demographic_type, \\'Total\\' AS demographic_category, unweighted_numerator, unweighted_denominator, prevalence, standard_error, ci_lower, ci_upper, survey_design_id, assignment_status FROM brfss_db_curated.brfss_crude_prevalence WHERE survey_year = {} AND geographic_area = from_utf8(from_base64(\\'{}\\')) UNION ALL SELECT survey_year, geographic_level, geographic_area, indicator_id, indicator_group, indicator_title, source_variable, response_category, estimate_type, \\'Total\\' AS demographic_type, \\'Total\\' AS demographic_category, unweighted_numerator, unweighted_denominator, prevalence, standard_error, ci_lower, ci_upper, survey_design_id, assignment_status FROM brfss_db_curated.brfss_age_adjusted_prevalence WHERE survey_year = {} AND geographic_area = from_utf8(from_base64(\\'{}\\')) UNION ALL SELECT survey_year, geographic_level, geographic_area, indicator_id, indicator_group, indicator_title, source_variable, response_category, estimate_type, demographic_type, demographic_category, unweighted_numerator, unweighted_denominator, prevalence, standard_error, ci_lower, ci_upper, survey_design_id, assignment_status FROM brfss_db_curated.brfss_demographic_prevalence WHERE survey_year = {} AND geographic_area = from_utf8(from_base64(\\'{}\\'))), reliability_metrics AS (SELECT *, 100.0 * standard_error / NULLIF(prevalence, 0) AS relative_standard_error, (ci_upper - ci_lower) / 2.0 AS ci_half_width FROM consolidated_results) SELECT geographic_level, geographic_area, indicator_id, indicator_group, indicator_title, source_variable, response_category, estimate_type, demographic_type, demographic_category, unweighted_numerator, unweighted_denominator, prevalence, standard_error, ci_lower, ci_upper, survey_design_id, assignment_status, relative_standard_error, ci_half_width, CASE WHEN unweighted_numerator < 6 OR unweighted_denominator < 50 THEN \\'Suppress\\' WHEN prevalence IS NULL OR standard_error IS NULL OR ci_half_width IS NULL OR relative_standard_error IS NULL THEN \\'Review\\' WHEN ci_half_width > 10 OR relative_standard_error > 30 THEN \\'Caution\\' ELSE \\'Reportable\\' END AS reporting_action, CASE WHEN unweighted_numerator >= 6 AND unweighted_denominator >= 50 AND ci_half_width <= 10 AND relative_standard_error <= 30 THEN \\'Meets statistical reliability thresholds\\' ELSE CONCAT_WS(\\'; \\', CASE WHEN unweighted_numerator < 6 THEN \\'Unweighted numerator less than 6\\' END, CASE WHEN unweighted_denominator < 50 THEN \\'Unweighted denominator less than 50\\' END, CASE WHEN ci_half_width > 10 THEN \\'Confidence interval half-width exceeds 10 percentage points\\' END, CASE WHEN relative_standard_error > 30 THEN \\'Relative standard error exceeds 30%\\' END, CASE WHEN relative_standard_error IS NULL THEN \\'Relative standard error undefined\\' END, CASE WHEN ci_half_width IS NULL THEN \\'Confidence interval half-width undefined\\' END) END AS reporting_note, survey_year FROM reliability_metrics', $.survey_year, $.encoded_geography, $.survey_year, $.encoded_geography, $.survey_year, $.encoded_geography)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://<YOUR_DATA_LAKE_BUCKET>/athena-results/brfss/"
+        }
+      },
+      "ResultPath": "$.consolidation_query",
+      "Next": "StatisticalResultsConsolidated"
+    },
+    "StatisticalResultsConsolidated": {
+      "Type": "Pass",
+      "Next": "PrepareQuickSightRefresh"
+    },
+    "PrepareQuickSightRefresh": {
+      "Type": "Pass",
+      "Parameters": {
+        "ingestion_id.$": "States.UUID()"
+      },
+      "ResultPath": "$.quicksight_refresh",
+      "Next": "RefreshQuickSightDataset"
+    },
+    "RefreshQuickSightDataset": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:quicksight:createIngestion",
+      "Parameters": {
+        "AwsAccountId": "<AWS_ACCOUNT_ID>",
+        "DataSetId": "<QUICKSIGHT_DATASET_ID>",
+        "IngestionId.$": "$.quicksight_refresh.ingestion_id",
+        "IngestionType": "FULL_REFRESH"
+      },
+      "ResultPath": "$.quicksight_ingestion",
+      "Next": "WaitForQuickSightRefresh"
+    },
+    "WaitForQuickSightRefresh": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "CheckQuickSightRefresh"
+    },
+    "CheckQuickSightRefresh": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:quicksight:describeIngestion",
+      "Parameters": {
+        "AwsAccountId": "<AWS_ACCOUNT_ID>",
+        "DataSetId": "<QUICKSIGHT_DATASET_ID>",
+        "IngestionId.$": "$.quicksight_refresh.ingestion_id"
+      },
+      "ResultPath": "$.quicksight_status",
+      "Next": "EvaluateQuickSightRefresh"
+    },
+    "EvaluateQuickSightRefresh": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.quicksight_status.Ingestion.IngestionStatus",
+          "StringEquals": "COMPLETED",
+          "Next": "PipelineSucceeded"
+        },
+        {
+          "Variable": "$.quicksight_status.Ingestion.IngestionStatus",
+          "StringEquals": "FAILED",
+          "Next": "QuickSightRefreshFailed"
+        },
+        {
+          "Variable": "$.quicksight_status.Ingestion.IngestionStatus",
+          "StringEquals": "CANCELLED",
+          "Next": "QuickSightRefreshFailed"
+        }
+      ],
+      "Default": "WaitForQuickSightRefresh"
+    },
+    "QuickSightRefreshFailed": {
+      "Type": "Fail",
+      "Error": "QuickSightRefreshFailed",
+      "Cause": "QuickSight SPICE ingestion failed or was cancelled."
+    },
+    "PipelineSucceeded": {
+      "Type": "Succeed"
+    }
+  }
+}

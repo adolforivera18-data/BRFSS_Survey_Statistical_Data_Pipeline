@@ -1,0 +1,32 @@
+digraph G {
+ graph [rankdir=TB,bgcolor="white",pad=.3,nodesep=.35,ranksep=.5,fontname="Arial",label="BRFSS | End-to-end AWS architecture",labelloc=t,fontsize=24];
+ node [shape=box,style="rounded,filled",fillcolor="#F5F8FC",color="#9AAFC4",fontname="Arial",fontsize=12,margin=".18,.12"];
+ edge [color="#52677D",fontname="Arial",fontsize=10,arrowsize=.7];
+ subgraph cluster_manual {label="01  MANUAL SURVEY-CYCLE PREPARATION";color="#9AAFC4";style=rounded;fontname="Arial";
+ source [label="NYSDOH BRFSS\nSurvey data and reference definitions"];
+ raw [label="Amazon S3\nRaw CSV | survey_year",fillcolor="#E7F3DF"];
+ ref [label="Amazon S3\nReference CSV | reference_year",fillcolor="#E7F3DF"];
+ prep [label="Amazon Athena / AWS Glue\nRegister partitions • Recode • Validate\nRegister annual statistical output partitions",fillcolor="#EDE5FA"];
+ rec [label="Amazon S3\nRecoded survey data",fillcolor="#E7F3DF"];
+ source -> {raw ref}; {rank=same;raw;ref}; {raw ref}->prep; prep->rec;
+ }
+ subgraph cluster_build {label="02  CONTAINER BUILD (ON CODE CHANGES)";color="#9AAFC4";style=rounded;fontname="Arial";
+ zip [label="Amazon S3\nR scripts + Dockerfile + buildspec",fillcolor="#E7F3DF"];
+ build [label="AWS CodeBuild\nBuild R container",fillcolor="#FCE8D4"];
+ ecr [label="Amazon ECR\nContainer image",fillcolor="#FCE8D4"];
+ zip->build->ecr;
+ }
+ subgraph cluster_auto {label="03  AUTOMATED STATISTICAL PROCESSING";color="#9AAFC4";style=rounded;fontname="Arial";
+ sf [label="AWS Step Functions\nSurvey year + geographic area",fillcolor="#F8E2F0"];
+ design [label="Amazon Athena\nRequest validation + indicator design",fillcolor="#EDE5FA"];
+ r [label="Amazon ECS / AWS Fargate\nR survey statistical engine",fillcolor="#FCE8D4"];
+ out [label="Amazon S3 | Annual Parquet partitions\nCrude • Age-adjusted • Demographic",fillcolor="#E7F3DF"];
+ cons [label="Amazon Athena\nValidate • Consolidate • Classify reliability",fillcolor="#EDE5FA"];
+ final [label="Amazon S3\nConsolidated statistical results",fillcolor="#E7F3DF"];
+ qs [label="Amazon QuickSight\nSPICE refresh → Internal dashboard",fillcolor="#E0EBFA"];
+ sf->design [style=dashed]; design->r [style=dashed]; r->out->cons->final->qs;
+ sf->cons [style=dashed,constraint=false]; sf->qs [style=dashed,constraint=false];
+ }
+ rec->r [label="Athena ingestion"]; ref->r [label="Reference mappings",constraint=false]; ecr->r [label="Image pull"]; prep->sf [style=dashed,label="Start execution"];
+ legend [shape=plaintext,label="Solid arrows: data / artifact flow     Dashed arrows: execution / control flow",fontsize=10]; qs->legend [style=invis];
+}
