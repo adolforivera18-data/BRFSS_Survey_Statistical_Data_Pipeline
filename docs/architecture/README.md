@@ -31,9 +31,9 @@ The source ZIP in S3 contains R scripts, Dockerfile and buildspec. CodeBuild cre
 
 ## Step Functions orchestration
 
-![AWS Step Functions console during workflow development](step_functions_console.png)
+![Final AWS Step Functions execution graph](step_functions_console.png)
 
-*Actual AWS console capture during workflow development, showing the input, indicator processing, container execution and statistical output validation branches. This screenshot predates the final consolidation and QuickSight states; the final orchestration is documented below. Replace it with a redacted, full final console graph if available. No recreated Step Functions diagram is needed.*
+*Actual AWS Step Functions console graph of the completed execution. Green states show the successful path from input validation through ECS/Fargate statistical processing, output validation, Athena consolidation, QuickSight SPICE refresh and PipelineSucceeded. The unexecuted failure branches remain visible. No recreated diagram is needed.*
 
 The saved state-machine definition contains 29 states, including Choice, Pass, Task, Wait, Fail and Succeed states. It is a Standard workflow with an eight-hour configured timeout.
 
