@@ -34,7 +34,8 @@ The last four folders are proposed locations for source files you already have. 
 
 - [ ] Create the repository, preferably private until the final review is complete.
 - [ ] Copy the documentation package into the repository root.
-- [ ] Save a full final AWS state-machine graph screenshot, remove account IDs and any sensitive metadata, then replace the earlier development screenshot if desired.
+- [x] Include the final AWS state-machine execution graph (successful path and failure branches).
+- [ ] Review the screenshot and other visuals for any sensitive metadata before public release.
 - [ ] Add the final AWS-specific R ingestion, statistical engine and pipeline runner, plus the Dockerfile and buildspec. Include the corrected factor implementation.
 - [ ] Add the survey-specific Athena ingestion and recoding SQL, reusable indicator-design/consolidation SQL, and validation queries as appropriate.
 - [ ] Remove or replace actual account IDs, bucket names, ECR URI, dataset ID, subnet IDs, security-group IDs and other deployment-specific settings. Keep a parameterized or clearly labeled template. The included orchestration template already substitutes these known identifiers.
