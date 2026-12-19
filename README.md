@@ -1,8 +1,18 @@
-# BRFSS Statistical Data Pipeline
+# BRFSS Survey Statistical Data Pipeline
 
 An AWS-based public health analytics pipeline that transforms Behavioral Risk Factor Surveillance System (BRFSS) survey data into weighted prevalence estimates, statistical reliability classifications and an interactive internal dashboard.
 
 The project combines public health biostatistics with data engineering, containerized R processing, serverless orchestration and business intelligence. It was designed to support the New York State survey and county-level analyses on demand, without reprocessing previously completed geographies or survey cycles.
+
+## About BRFSS
+
+The [Behavioral Risk Factor Surveillance System (BRFSS)](https://www.cdc.gov/brfss/index.html) is the largest ongoing health-related telephone survey in the United States. Coordinated by the Centers for Disease Control and Prevention (CDC) in partnership with state and territorial health departments, it collects information about adult health conditions, behaviors and preventive services nationwide.
+
+The survey covers chronic disease, mental health, substance use, preventive screenings, healthcare access and social and demographic characteristics. Its findings support public health surveillance, community health assessments, program planning and resource allocation.
+
+BRFSS uses a complex survey sampling design involving survey weights, strata and primary sampling units (PSUs). Reliable analysis requires methods that account for these design features, as well as indicator-specific eligibility and questionnaire variation. At the county level, small samples and demographic breakdowns create additional challenges for statistical reliability.
+
+While the national BRFSS program operates annually, this project processes the 2024 New York State county-level survey delivery and is designed to accommodate future survey cycles. The pipeline connects survey methodology to public health reporting through a reusable cloud-based statistical processing architecture.
 
 ## Project results
 
@@ -19,9 +29,13 @@ County respondent counts: Orange 707; Ulster 444. These are survey sample counts
 
 The automated Ulster County execution completed successfully following a targeted R correction and Step Functions redrive. Its R pipeline took approximately 2.34 minutes; the successful orchestration stages took approximately 10 minutes 15 seconds in total, excluding troubleshooting and rebuild time. These are observed timings, not guarantees for other geographies.
 
-## Architecture
+## Pipeline Architecture
 
-![End-to-end AWS architecture](docs/architecture/brfss_architecture.svg)
+![BRFSS AWS pipeline overview](docs/architecture/brfss_pipeline_overview.svg)
+
+The main vertical workflow shows survey preparation, on-demand statistical processing and dashboard delivery. The separate container build branch supplies the R execution environment when code changes. AWS IAM and CloudWatch support permissions and monitoring throughout.
+
+For the detailed data flow, see the [end-to-end AWS architecture diagram](docs/architecture/brfss_architecture.svg) and the [architecture and orchestration documentation](docs/architecture/README.md).
 
 ### Technology stack
 
@@ -59,6 +73,8 @@ Example state-machine input (use only an unprocessed geography/year in a prepare
 ```
 
 This is the historical successful test input. Repeating it against the same completed deployment is expected to be rejected by the duplicate-prevention gate.
+
+[View the successful AWS Step Functions execution graph](docs/architecture/step_functions_console.png).
 
 ## Statistical methodology and reliability
 
